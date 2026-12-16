@@ -1,0 +1,333 @@
+name: Build OpenWrt NR3053 (Weekly stable)
+
+on:
+  schedule:
+    - cron: '0 1 * * 1'   # Thu Hai hang tuan, 01:00 UTC (08:00 gio Viet Nam)
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Phien ban OpenWrt (vd: 25.12.2). De trong de tu tim ban stable moi nhat'
+        required: false
+        default: ''
+      force_rebuild:
+        description: 'Build lai ngay ca khi da co release cung phien ban'
+        type: boolean
+        default: false
+
+env:
+  OPENWRT_BRANCH_PREFIX: "25.12"
+  # Chay cac action JavaScript tren Node 24 (Node 20 da bi GitHub khai tu)
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  check:
+    name: Kiem tra ban stable moi
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      should_build: ${{ steps.detect.outputs.should_build }}
+    steps:
+      - name: Tim ban stable va kiem tra release
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          FORCE: ${{ github.event.inputs.force_rebuild }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+          else
+            TAGS=$(git ls-remote --tags --refs https://github.com/openwrt/openwrt.git "v${OPENWRT_BRANCH_PREFIX}.*")
+            VERSION=$(echo "$TAGS" | awk -F'refs/tags/v' 'NF>1{print $2}' \
+              | grep -E "^${OPENWRT_BRANCH_PREFIX//./\\.}\.[0-9]+$" \
+              | sort -V | tail -n 1)
+          fi
+
+          if [ -z "$VERSION" ]; then
+            echo "::error::Khong tim thay tag stable nao khop v${OPENWRT_BRANCH_PREFIX}.x"
+            exit 1
+          fi
+
+          if ! [[ "$VERSION" =~ ^${OPENWRT_BRANCH_PREFIX//./\.}\.[0-9]+$ ]]; then
+            echo "::error::Version khong hop le: $VERSION (yeu cau ${OPENWRT_BRANCH_PREFIX}.x)"
+            exit 1
+          fi
+
+          if ! git ls-remote --exit-code --tags https://github.com/openwrt/openwrt.git "refs/tags/v${VERSION}" >/dev/null; then
+            echo "::error::Tag v${VERSION} khong ton tai tren openwrt/openwrt"
+            exit 1
+          fi
+          echo "Phien ban stable: $VERSION"
+
+          if [ "$FORCE" = "true" ] || ! gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            SHOULD=true
+          else
+            SHOULD=false
+            echo "Da co release v${VERSION}, bo qua build."
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "should_build=$SHOULD" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build OpenWrt ${{ needs.check.outputs.version }}
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: 1. Lay ma nguon repo nay
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: 2. Giai phong dia
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost || true
+          df -h
+
+      - name: 3. Cai goi phu thuoc build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev \
+            file wget python3 libelf-dev
+
+      - name: 4. Tai ma nguon OpenWrt v${{ env.VERSION }}
+        run: git clone --depth 1 -b "v${VERSION}" https://github.com/openwrt/openwrt.git openwrt
+
+      - name: 4a. Cache cong cu host (staging_dir/host, hostpkg)
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/hostpkg
+          key: openwrt-host-${{ env.VERSION }}-${{ runner.os }}-v1
+
+      - name: 4b. Cai feeds (packages, luci, routing, telephony)
+        run: |
+          set -euo pipefail
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: 5. Cache goi tai ve (dl)
+        uses: actions/cache@v6.1.0
+        with:
+          path: openwrt/dl
+          key: openwrt-dl-${{ env.VERSION }}-${{ runner.os }}
+          restore-keys: |
+            openwrt-dl-${{ env.VERSION }}-
+
+      - name: 6. Them DTS va dinh nghia thiet bi NR3053
+        run: |
+          set -euo pipefail
+
+          mkdir -p openwrt/target/linux/mediatek/files-6.12/arch/arm64/boot/dts/mediatek/
+          cp mt7981b-sdmc-nr3053.dts openwrt/target/linux/mediatek/files-6.12/arch/arm64/boot/dts/mediatek/
+
+          cat << 'EOF' >> openwrt/target/linux/mediatek/image/filogic.mk
+          define Device/sdmc_nr3053
+            DEVICE_VENDOR := SDMC
+            DEVICE_MODEL := NR3053
+            BOARD_NAME := viettel_nr3053
+            DEVICE_DTS := mt7981b-sdmc-nr3053
+            DEVICE_DTS_DIR := ../files-6.12/arch/arm64/boot/dts/mediatek
+            SUPPORTED_DEVICES := viettel,nr3053 sdmc,nr3053
+            UBINIZE_OPTS := -E 5
+            BLOCKSIZE := 128k
+            PAGESIZE := 2048
+            IMAGE_SIZE := 245760k
+            IMAGES += factory.bin
+            IMAGE/factory.bin := append-ubi | check-size
+            IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+            DEVICE_PACKAGES := kmod-mt7981-firmware mt7981-wo-firmware
+          endef
+          TARGET_DEVICES += sdmc_nr3053
+          EOF
+
+          # Khai bao 3 cong LAN + 1 cong WAN
+          sed -i '/mediatek_setup_interfaces()/,/^}/ s/\(case .*board.* in\)/\1\n\tviettel,nr3053|sdmc,nr3053)\n\t\tucidef_set_interfaces_lan_wan "lan1 lan2 lan3" wan\n\t\t;;/' \
+            openwrt/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
+          grep -A 4 "viettel,nr3053" openwrt/target/linux/mediatek/filogic/base-files/etc/board.d/02_network
+
+      - name: 6b. Them kho package custom vao firmware
+        run: |
+          set -euo pipefail
+          PAGES_URL="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          # Ghi de distfeeds.list: kho custom (kmod cung vermagic) + cac feed goc,
+          # bo feed target goc de tranh kmod cua OpenWrt goc lan voi kmod custom
+          mkdir -p openwrt/files/etc/apk/repositories.d
+          cat << REPO_EOF > openwrt/files/etc/apk/repositories.d/distfeeds.list
+          ${PAGES_URL}/releases/${VERSION}/targets/mediatek/filogic/packages/packages.adb
+          https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/base/packages.adb
+          https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/luci/packages.adb
+          https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/packages/packages.adb
+          https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/routing/packages.adb
+          https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/telephony/packages.adb
+          REPO_EOF
+          cat openwrt/files/etc/apk/repositories.d/distfeeds.list
+
+          # Mui gio Viet Nam (+7, Asia/Ho_Chi_Minh): dat trong uci-defaults, chay 1 lan khi boot dau
+          mkdir -p openwrt/files/etc/uci-defaults
+          cat << 'TZ_EOF' > openwrt/files/etc/uci-defaults/99-timezone
+          #!/bin/sh
+          uci -q set system.@system[0].zonename='Asia/Ho_Chi_Minh'
+          uci -q set system.@system[0].timezone='ICT-7'
+          uci -q commit system
+          exit 0
+          TZ_EOF
+          chmod 755 openwrt/files/etc/uci-defaults/99-timezone
+
+          # Bat Beamforming + MU-MIMO cho Wi-Fi va bat irqbalance, chay 1 lan khi boot dau
+          cat << 'WIFI_EOF' > openwrt/files/etc/uci-defaults/99-wifi-irq
+          #!/bin/sh
+          for ifc in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+            uci -q set wireless.$ifc.su_beamformer='1'
+            uci -q set wireless.$ifc.su_beamformee='1'
+            uci -q set wireless.$ifc.mu_beamformer='1'
+            uci -q set wireless.$ifc.he_su_beamformer='1'
+            uci -q set wireless.$ifc.he_su_beamformee='1'
+            uci -q set wireless.$ifc.he_mu_beamformer='1'
+          done
+          uci -q commit wireless
+          uci -q set irqbalance.irqbalance.enabled='1'
+          uci -q commit irqbalance
+          /etc/init.d/irqbalance enable
+          exit 0
+          WIFI_EOF
+          chmod 755 openwrt/files/etc/uci-defaults/99-wifi-irq
+
+      - name: 7. Nap cau hinh va tai goi
+        run: |
+          set -euo pipefail
+          cd openwrt
+          cp ../seed.config .config
+          make defconfig
+          grep -q "CONFIG_TARGET_mediatek_filogic_DEVICE_sdmc_nr3053=y" .config || {
+            echo "::error::Thieu CONFIG_TARGET_mediatek_filogic_DEVICE_sdmc_nr3053 trong .config"
+            exit 1
+          }
+          # Goi bo sung: chi canh bao, khong dung build neu feed khong co
+          for pkg in libstdcpp ip6tables-nft iptables-mod-conntrack-extra iwinfo wpad-openssl; do
+            grep -qE "^CONFIG_PACKAGE_${pkg}=(y|m)$" .config || echo "::warning::Goi ${pkg} khong duoc chon trong .config (co the khong ton tai trong feed)"
+          done
+          # Kiem tra cac goi chu chot da duoc chon (tranh loi im lang khi feed thieu)
+          for pkg in luci htop curl kmod-wireguard kmod-mt7915e; do
+            grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || {
+              echo "::error::Goi ${pkg} bi bo qua trong defconfig (feed thieu?)"
+              exit 1
+            }
+          done
+          make download -j8
+
+      - name: 7a. Them driver SPI-NAND Dosilicon (DS35Q2GBS) vao kernel
+        run: |
+          set -euo pipefail
+          cd openwrt
+          make target/linux/prepare -j"$(nproc)"
+          KDIR=$(find build_dir -maxdepth 4 -type d -path '*/linux-mediatek_filogic/linux-6.12*' | head -n 1)
+          if [ -z "$KDIR" ]; then
+            echo "::error::Khong tim thay cay kernel 6.12 sau target/linux/prepare"
+            exit 1
+          fi
+          echo "Cay kernel: $KDIR"
+          python3 "$GITHUB_WORKSPACE/scripts/add-dosilicon.py" "$KDIR" "$GITHUB_WORKSPACE/kernel/dosilicon.c"
+
+      - name: 8. Bien dich
+        run: |
+          cd openwrt
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: 8b. Dong goi va day kho package len nhanh packages
+        env:
+          GIT_PUSH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # Tim thu muc chua packages.adb (duong dan tuyet doi de dung duoc sau khi cd)
+          SRC=$(find "$GITHUB_WORKSPACE/openwrt/bin" -name packages.adb -printf '%h\n' \
+                | grep -E '/targets/mediatek/filogic/' | sed -n '1p' || true)
+          if [ -z "$SRC" ]; then
+            echo "::error::Khong tim thay packages.adb cho mediatek/filogic. Cac thu muc packages.adb co:"
+            find "$GITHUB_WORKSPACE/openwrt/bin" -name packages.adb || true
+            exit 1
+          fi
+          echo "Nguon kho package: $SRC"
+          ls -lh "$SRC"
+
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH_B64=$(printf 'x-access-token:%s' "$GIT_PUSH_TOKEN" | base64 -w0)
+          GIT_AUTH=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}")
+
+          WORK=$(mktemp -d)
+          REMOTE_REF=$(git "${GIT_AUTH[@]}" ls-remote --heads "$REPO_URL" packages)
+          if [ -n "$REMOTE_REF" ]; then
+            git "${GIT_AUTH[@]}" clone --depth 1 --branch packages "$REPO_URL" "$WORK/repo"
+          else
+            mkdir -p "$WORK/repo"
+            git -C "$WORK/repo" init -q -b packages
+            git -C "$WORK/repo" remote add origin "$REPO_URL"
+          fi
+
+          DEST="$WORK/repo/releases/${VERSION}/targets/mediatek/filogic/packages"
+          rm -rf "$DEST"
+          mkdir -p "$DEST"
+          find "$SRC" -maxdepth 1 -type f -name '*.apk' -print -quit | grep -q . || {
+            echo "::error::Kho package khong co file APK"
+            exit 1
+          }
+          cp "$SRC"/*.apk "$SRC"/packages.adb "$DEST"/
+          touch "$WORK/repo/.nojekyll"
+
+          # Giu 2 phien ban gan nhat de khong day kho qua nang
+          cd "$WORK/repo"
+          ls -1d releases/*/ 2>/dev/null | sort -V | head -n -2 | xargs -r rm -rf || true
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Khong co thay doi"
+            exit 0
+          fi
+          # Ghi lai lich su thanh commit goc moi (orphan) de repo khong phinh to theo tung tuan.
+          # Kho package chi can cay thu muc hien tai, khong can lich su git.
+          git checkout -q --orphan packages-fresh
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Packages for OpenWrt ${VERSION}"
+          git "${GIT_AUTH[@]}" push --force origin HEAD:refs/heads/packages
+          du -sh "$DEST"
+
+      - name: 9. Tao checksum
+        run: |
+          cd openwrt/bin/targets/mediatek/filogic
+          shopt -s nullglob
+          images=( *sysupgrade.bin *factory.bin *initramfs-kernel.bin )
+          if [ ${#images[@]} -eq 0 ]; then
+            echo "::error::Khong tim thay sysupgrade.bin/factory.bin"
+            exit 1
+          fi
+          sha256sum "${images[@]}" > sha256sums.txt
+          cat sha256sums.txt
+
+      - name: 10. Tao release va dang firmware
+        uses: softprops/action-gh-release@v3.0.6
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: OpenWrt ${{ env.VERSION }} - SDMC NR3053
+          body: |
+            OpenWrt ${{ env.VERSION }} stable, build tu dong tu tag chinh thuc openwrt/openwrt.
+            Kho package (kmod dung vermagic cua ban build nay):
+            https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/releases/${{ env.VERSION }}/targets/mediatek/filogic/packages/packages.adb
+            Kiem tra sha256sums.txt truoc khi flash.
+          files: |
+            openwrt/bin/targets/mediatek/filogic/*sysupgrade.bin
+            openwrt/bin/targets/mediatek/filogic/*factory.bin
+            openwrt/bin/targets/mediatek/filogic/*initramfs-kernel.bin
+            openwrt/bin/targets/mediatek/filogic/sha256sums.txt
+          make_latest: true
