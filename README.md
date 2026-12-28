@@ -109,3 +109,32 @@ apk add kmod-usb-serial-xr
 - Kiểm tra đúng phần cứng **SDMC NR3053** và chọn đúng loại file (`factory.bin`, `sysupgrade.bin`, hoặc `initramfs-kernel.bin`).
 - Đối chiếu mã băm trong `sha256sums.txt` trước khi nạp firmware.
 - Các phân vùng bootloader (`BL2`, `FIP`, `U-Boot env`) không nằm trong firmware build tự động. Không tự ý ghi `uboot.fip` nếu chưa xác minh tương thích và chưa có phương án cứu brick.
+
+## EasyMesh (prplMesh) & LuCI `Network → EasyMesh`
+
+- **Giao diện `luci-app-prplmesh`:** Tương thích trực tiếp với theme mặc định **Bootstrap** của OpenWrt 25.12, được đóng gói thành `.apk` (`CONFIG_PACKAGE_luci-app-prplmesh=m`, phụ thuộc `+prplmesh`). Sau khi cài, vào **`Network → EasyMesh`** sẽ có 2 tab:
+  - **Monitor:** Theo dõi trạng thái service (`Start / Stop / Restart`), vai trò Agent/Controller, kiểu backhaul, các radio Wi-Fi đang hoạt động và log (`prplmesh`, `beerocks`, `1905`, `hostapd`).
+  - **Configuration:** Chỉnh trực tiếp `/etc/config/prplmesh` (General, Backhaul, Roaming & Steering, `wifi-device`, `bss_profile`).
+- **Gói `prplmesh` (`v6.2.0`):** Được build dạng module (`CONFIG_PACKAGE_prplmesh=m`) từ commit `0320ff7` trên `openwrt/packages` master. Ngoài workflow full firmware (`build.yml`), có sẵn workflow build nhanh riêng file `.apk` bằng OpenWrt 25.12.7 SDK (`build-prplmesh-sdk.yml`).
+
+### Cài thử giao diện `Network → EasyMesh` trên router đang chạy
+```sh
+rm -rf /tmp/obs && mkdir -p /tmp/obs && \
+curl -fsSL https://github.com/duyhien94k/Openwrt-SDMC-NR3053/archive/refs/heads/main.tar.gz | \
+tar -xz -C /tmp/obs && \
+sh /tmp/obs/Openwrt-SDMC-NR3053-main/luci-app-prplmesh/install.sh
+```
+
+Gỡ bỏ:
+```sh
+sh /tmp/obs/Openwrt-SDMC-NR3053-main/luci-app-prplmesh/install.sh --uninstall
+```
+
+### Cài gói `prplmesh`
+Sau khi cài từ Release `prplmesh-test-25.12.7` (hoặc `apk add luci-app-prplmesh` từ kho `packages` của bản build full), đổi tên interface Wi-Fi thành `wlan0`/`wlan1` trong `/etc/config/wireless` nếu cần, rồi bật dịch vụ trong **`Network → EasyMesh → Monitor`** hoặc qua CLI:
+
+```sh
+/etc/init.d/prplmesh enable
+/etc/init.d/prplmesh start
+logread -f | grep -iE 'prplmesh|beerocks|1905'
+```

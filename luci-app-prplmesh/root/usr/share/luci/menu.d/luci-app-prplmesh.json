@@ -1,0 +1,28 @@
+{
+	"admin/network/easymesh": {
+		"title": "EasyMesh",
+		"order": 55,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-prplmesh" ]
+		}
+	},
+	"admin/network/easymesh/status": {
+		"title": "Monitor",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "prplmesh/status"
+		}
+	},
+	"admin/network/easymesh/config": {
+		"title": "Configuration",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "prplmesh/config"
+		}
+	}
+}
