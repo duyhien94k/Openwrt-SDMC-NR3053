@@ -2,7 +2,7 @@ name: Build OpenWrt NR3053 (Weekly SNAPSHOT)
 
 on:
   schedule:
-    - cron: '0 2 * * 1'   # Thu Hai hang tuan, 02:00 UTC (09:00 gio Viet Nam, lech 1h sau stable)
+    - cron: '0 5 * * 1'   # Thu Hai hang tuan, 05:00 UTC (12:00 gio Viet Nam, cach 4h sau stable)
   workflow_dispatch:
     inputs:
       force_rebuild:
