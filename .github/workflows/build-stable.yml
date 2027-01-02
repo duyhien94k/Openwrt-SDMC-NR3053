@@ -79,6 +79,8 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: write
+      actions: write
+      deployments: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
@@ -166,8 +168,6 @@ jobs:
           mkdir -p openwrt/files/etc/apk/repositories.d
           cat << REPO_EOF > openwrt/files/etc/apk/repositories.d/distfeeds.list
           ${PAGES_URL}/releases/${VERSION}/targets/mediatek/filogic/packages/packages.adb
-          ${PAGES_URL}/releases/${VERSION}/packages/aarch64_cortex-a53/packages/packages.adb
-          ${PAGES_URL}/releases/${VERSION}/packages/aarch64_cortex-a53/luci/packages.adb
           https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/base/packages.adb
           https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/luci/packages.adb
           https://downloads.openwrt.org/releases/${VERSION}/packages/aarch64_cortex-a53/packages/packages.adb
@@ -339,3 +339,20 @@ jobs:
             openwrt/bin/targets/mediatek/filogic/*initramfs-kernel.bin
             openwrt/bin/targets/mediatek/filogic/sha256sums.txt
           make_latest: true
+
+      - name: 11. Don dep run cu va deployment cu
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          # Giu lai 2 lan chay gan nhat cua workflow nay
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build-stable.yml/runs?per_page=30" \
+            --jq '.workflow_runs | sort_by(.created_at) | reverse | .[2:] | .[].id' | while read -r id; do
+            [ -n "$id" ] && [ "$id" != "${GITHUB_RUN_ID}" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" || true
+          done
+          # Xoa cac deployment github-pages cu (khong phai active)
+          gh api "repos/${GITHUB_REPOSITORY}/deployments?per_page=30" --jq '.[1:] | .[].id' | while read -r did; do
+            [ -n "$did" ] && gh api -X POST "repos/${GITHUB_REPOSITORY}/deployments/${did}/statuses" -f state=inactive >/dev/null 2>&1 || true
+            [ -n "$did" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/deployments/${did}" >/dev/null 2>&1 || true
+          done
