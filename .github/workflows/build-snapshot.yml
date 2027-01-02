@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: write
+      actions: write
+      deployments: write
     env:
       OPENWRT_SHA: ${{ needs.check.outputs.sha }}
       SHORT_SHA: ${{ needs.check.outputs.short_sha }}
@@ -322,3 +324,20 @@ jobs:
             openwrt/bin/targets/mediatek/filogic/*factory.bin
             openwrt/bin/targets/mediatek/filogic/*initramfs-kernel.bin
             openwrt/bin/targets/mediatek/filogic/sha256sums.txt
+
+      - name: 11. Don dep run cu va deployment cu
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          # Giu lai 2 lan chay gan nhat cua workflow nay
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build-snapshot.yml/runs?per_page=30" \
+            --jq '.workflow_runs | sort_by(.created_at) | reverse | .[2:] | .[].id' | while read -r id; do
+            [ -n "$id" ] && [ "$id" != "${GITHUB_RUN_ID}" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" || true
+          done
+          # Xoa cac deployment github-pages cu (khong phai active)
+          gh api "repos/${GITHUB_REPOSITORY}/deployments?per_page=30" --jq '.[1:] | .[].id' | while read -r did; do
+            [ -n "$did" ] && gh api -X POST "repos/${GITHUB_REPOSITORY}/deployments/${did}/statuses" -f state=inactive >/dev/null 2>&1 || true
+            [ -n "$did" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/deployments/${did}" >/dev/null 2>&1 || true
+          done
