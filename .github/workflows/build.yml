@@ -217,13 +217,13 @@ jobs:
           # Bat Beamforming + MU-MIMO cho Wi-Fi va bat irqbalance, chay 1 lan khi boot dau
           cat << 'WIFI_EOF' > openwrt/files/etc/uci-defaults/99-wifi-irq
           #!/bin/sh
-          for ifc in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
-            uci -q set wireless.$ifc.su_beamformer='1'
-            uci -q set wireless.$ifc.su_beamformee='1'
-            uci -q set wireless.$ifc.mu_beamformer='1'
-            uci -q set wireless.$ifc.he_su_beamformer='1'
-            uci -q set wireless.$ifc.he_su_beamformee='1'
-            uci -q set wireless.$ifc.he_mu_beamformer='1'
+          for dev in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+            uci -q set wireless.$dev.su_beamformer='1'
+            uci -q set wireless.$dev.su_beamformee='1'
+            uci -q set wireless.$dev.mu_beamformer='1'
+            uci -q set wireless.$dev.he_su_beamformer='1'
+            uci -q set wireless.$dev.he_su_beamformee='1'
+            uci -q set wireless.$dev.he_mu_beamformer='1'
           done
           uci -q commit wireless
           uci -q set irqbalance.irqbalance.enabled='1'
