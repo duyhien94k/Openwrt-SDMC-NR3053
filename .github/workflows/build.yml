@@ -117,33 +117,6 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: 4c. Them goi prplMesh (EasyMesh) tu openwrt/packages master
-        env:
-          # Ghim commit de build on dinh; cap nhat khi muon nang prplMesh.
-          # 0320ff7 = prplMesh 6.2.0-r1 + fix quilt patches + FriendlyName cho UCI.
-          PRPLMESH_COMMIT: "0320ff7c12b8deff65e948418282c4aa732fb480"
-        run: |
-          set -euo pipefail
-          # prplmesh chua co trong feed 25.12, chi co tren master cua openwrt/packages.
-          # Lay dung thu muc net/prplmesh tai commit ghim, chen vao feed packages.
-          git clone --filter=blob:none --no-checkout https://github.com/openwrt/packages.git /tmp/owrt-packages
-          git -C /tmp/owrt-packages sparse-checkout set net/prplmesh
-          git -C /tmp/owrt-packages checkout -q "$PRPLMESH_COMMIT"
-          rm -rf openwrt/feeds/packages/net/prplmesh
-          cp -r /tmp/owrt-packages/net/prplmesh openwrt/feeds/packages/net/prplmesh
-          rm -rf /tmp/owrt-packages
-          cd openwrt
-          ./scripts/feeds update -i packages
-          ./scripts/feeds install -p packages prplmesh
-          test -f package/feeds/packages/prplmesh/Makefile
-          grep -E '^PKG_VERSION' package/feeds/packages/prplmesh/Makefile
-          # Chen goi luci-app-prplmesh (Network -> EasyMesh) vao feed luci de build thanh APK
-          rm -rf feeds/luci/applications/luci-app-prplmesh
-          cp -r ../luci-app-prplmesh feeds/luci/applications/luci-app-prplmesh
-          ./scripts/feeds update -i luci
-          ./scripts/feeds install -p luci luci-app-prplmesh
-          test -f package/feeds/luci/luci-app-prplmesh/Makefile
-
       - name: 5. Cache goi tai ve (dl)
         uses: actions/cache@v6.1.0
         with:
@@ -248,14 +221,6 @@ jobs:
             grep -qE "^CONFIG_PACKAGE_${pkg}=(y|m)$" .config || echo "::warning::Goi ${pkg} khong duoc chon trong .config (co the khong ton tai trong feed)"
           done
           # Kiem tra cac goi chu chot da duoc chon (tranh loi im lang khi feed thieu)
-          grep -q "^CONFIG_PACKAGE_prplmesh=m" .config || {
-            echo "::error::Goi prplmesh khong duoc chon dang module (=m) trong .config"
-            exit 1
-          }
-          grep -q "^CONFIG_PACKAGE_luci-app-prplmesh=m" .config || {
-            echo "::error::Goi luci-app-prplmesh khong duoc chon dang module (=m) trong .config"
-            exit 1
-          }
           for pkg in luci htop curl kmod-wireguard kmod-mt7915e; do
             grep -q "^CONFIG_PACKAGE_${pkg}=y" .config || {
               echo "::error::Goi ${pkg} bi bo qua trong defconfig (feed thieu?)"
@@ -327,40 +292,6 @@ jobs:
           }
           cp "$SRC"/*.apk "$SRC"/packages.adb "$DEST"/
 
-          # Kho arch packages (chua prplmesh dang =m): prplmesh khong nam trong
-          # feed packages chinh thuc cua 25.12 nen phai tu phat hanh de
-          # "apk add prplmesh" tren thiet bi tim thay goi.
-          ARCH_SRC="$GITHUB_WORKSPACE/openwrt/bin/packages/aarch64_cortex-a53/packages"
-          if [ ! -f "$ARCH_SRC/packages.adb" ]; then
-            echo "::error::Khong tim thay kho arch packages tai $ARCH_SRC"
-            find "$GITHUB_WORKSPACE/openwrt/bin/packages" -name packages.adb || true
-            exit 1
-          fi
-          ls "$ARCH_SRC"/prplmesh-*.apk >/dev/null || {
-            echo "::error::Kho arch packages khong co prplmesh-*.apk"
-            exit 1
-          }
-          ARCH_DEST="$WORK/repo/releases/${VERSION}/packages/aarch64_cortex-a53/packages"
-          rm -rf "$ARCH_DEST"
-          mkdir -p "$ARCH_DEST"
-          cp "$ARCH_SRC"/*.apk "$ARCH_SRC"/packages.adb "$ARCH_DEST"/
-          du -sh "$ARCH_DEST"
-
-          # Kho arch luci (chua luci-app-prplmesh dang =m)
-          LUCI_SRC="$GITHUB_WORKSPACE/openwrt/bin/packages/aarch64_cortex-a53/luci"
-          if [ ! -f "$LUCI_SRC/packages.adb" ]; then
-            echo "::error::Khong tim thay kho arch luci tai $LUCI_SRC"
-            exit 1
-          fi
-          ls "$LUCI_SRC"/luci-app-prplmesh-*.apk >/dev/null || {
-            echo "::error::Kho arch luci khong co luci-app-prplmesh-*.apk"
-            exit 1
-          }
-          LUCI_DEST="$WORK/repo/releases/${VERSION}/packages/aarch64_cortex-a53/luci"
-          rm -rf "$LUCI_DEST"
-          mkdir -p "$LUCI_DEST"
-          cp "$LUCI_SRC"/*.apk "$LUCI_SRC"/packages.adb "$LUCI_DEST"/
-          du -sh "$LUCI_DEST"
           touch "$WORK/repo/.nojekyll"
 
           # Giu 2 phien ban gan nhat de khong day kho qua nang
