@@ -14,7 +14,7 @@ Kho tự động biên dịch firmware **OpenWrt 25.12 stable** cho thiết bị
 
 | Đường dẫn | Vai trò |
 | --- | --- |
-| `.github/workflows/build.yml` | Quy trình CI tự động tải mã nguồn, vá kernel, build firmware, đẩy kho `packages` và tạo Release |
+| `.github/workflows/build-stable.yml` | Quy trình CI tự động tải mã nguồn, vá kernel, build firmware, đẩy kho `packages` và tạo Release |
 | `seed.config` | Cấu hình gốc (chép thành `.config` và chuẩn hóa bằng `make defconfig`) |
 | `mt7981b-sdmc-nr3053.dts` | Device Tree của thiết bị SDMC NR3053 |
 | `kernel/dosilicon.c` | Driver SPI-NAND Dosilicon (`DS35Q2GBS`), được chèn vào cây kernel 6.12 trước khi build |
@@ -49,7 +49,7 @@ Kho tự động biên dịch firmware **OpenWrt 25.12 stable** cho thiết bị
 
 ## Build thủ công
 
-Quy trình GitHub Actions (`.github/workflows/build.yml`) là đường build chuẩn. Nếu muốn build cục bộ trên máy Linux:
+Quy trình GitHub Actions (`.github/workflows/build-stable.yml`) là đường build chuẩn. Nếu muốn build cục bộ trên máy Linux:
 
 ```bash
 # 1. Clone repo này và OpenWrt v25.12.x
@@ -61,7 +61,7 @@ cd openwrt
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-# 3. Chép DTS (và thêm khối Device/sdmc_nr3053 + 02_network tương tự build.yml)
+# 3. Chép DTS (và thêm khối Device/sdmc_nr3053 + 02_network tương tự build-stable.yml)
 mkdir -p target/linux/mediatek/files-6.12/arch/arm64/boot/dts/mediatek/
 cp ../nr3053/mt7981b-sdmc-nr3053.dts target/linux/mediatek/files-6.12/arch/arm64/boot/dts/mediatek/
 
